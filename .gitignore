@@ -1,0 +1,23 @@
+# LEDE source checkout (cloned by the workflow, never committed)
+/lede/
+
+# build outputs if someone builds locally
+/bin/
+/build_dir/
+/staging_dir/
+/dl/
+/logs/
+/tmp/
+.ccache/
+*.trx
+*.bin
+*.manifest
+*.buildinfo
+sha256sums.txt
+
+# editor / OS noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

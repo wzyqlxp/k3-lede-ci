@@ -1,0 +1,341 @@
+#
+# Phicomm K3 (bcm53xx) OpenWrt firmware builder
+# Source: coolsnowwolf/lede  (default: master)
+#
+# Notes:
+#   * Target : Broadcom BCM47xx/53xx (ARM) / Phicomm K3
+#   * Output : bin/targets/bcm53xx/generic/*phicomm*k3*.trx
+#   * Set source_ref=20251001 to fall back to the last stable tag
+#     (kernel 6.6 + opkg + fw3/iptables + luci openwrt-23.05).
+#
+name: Build-K3-Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'LEDE source ref (branch/tag/commit)'
+        required: true
+        default: 'master'
+        type: string
+      create_release:
+        description: 'Create a GitHub Release with the .trx'
+        required: true
+        default: true
+        type: boolean
+      upload_artifact:
+        description: 'Upload build artifacts'
+        required: true
+        default: true
+        type: boolean
+      enable_tailscale:
+        description: 'Include tailscale + luci-app-tailscale-community'
+        required: true
+        default: true
+        type: boolean
+      uart1_fix:
+        description: 'Apply the uart1 kernel patch (only if /dev/ttyS1 is missing)'
+        required: false
+        default: false
+        type: boolean
+      ssh_debug:
+        description: 'Open an SSH debug session (tmate)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-k3-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REPO_URL: https://github.com/coolsnowwolf/lede
+  REPO_BRANCH: ${{ github.event.inputs.source_ref }}
+  TZ: Asia/Shanghai
+  # 0x7C00000 (124 MiB) is the K3 "firmware" partition size
+  MAX_IMAGE_BYTES: 130023424
+
+jobs:
+  build:
+    name: Build K3 (${{ github.event.inputs.source_ref }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Disk space (before)
+        run: |
+          df -hT
+          du -sh /usr/* 2>/dev/null | sort -rh | head -n 15 || true
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Extra disk space cleanup
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/lib/jvm /usr/local/lib/android \
+                      /usr/local/share/boost /opt/az /opt/microsoft /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af || true
+          sudo apt-get -y autoremove --purge || true
+          sudo apt-get clean
+          df -hT
+          echo "=== free space check ==="
+          test "$(df --output=avail -k / | tail -n1)" -gt 20000000 && echo "OK: >20G free" || (echo "WARN: less than 20G free"; df -hT)
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt-get update -qq
+          sudo -E apt-get -y install --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint axel bc binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler \
+            diffstat fastjar file flex g++ g++-multilib gawk gcc gcc-multilib gettext \
+            git gperf haveged help2man intltool libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libxml-parser-perl lld \
+            lrzsz mercurial ninja-build p7zip-full patch pkgconf python3 \
+            python3-docutils python3-pyelftools python3-setuptools qemu-utils rsync \
+            scons squashfs-tools subversion swig texinfo uglifyjs unzip upx-ucl \
+            vim wget xmlto xxd zip zlib1g-dev
+          sudo -E apt-get -y autoremove --purge
+          sudo -E apt-get clean
+          ccache --version | head -n1
+
+      - name: Clone LEDE source
+        run: |
+          git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" lede
+          cd lede
+          echo "SOURCE_HEAD=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          echo "SOURCE_FULL=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "Source: $REPO_URL @ $REPO_BRANCH ($(git rev-parse --short=7 HEAD))"
+          git log -1 --pretty='%h %ad %s' --date=short
+
+      - name: Setup SSH debug session
+        if: github.event.inputs.ssh_debug == 'true'
+        uses: mxschmitt/action-tmate@v3
+        timeout-minutes: 90
+        with:
+          limit-access-to-actor: true
+
+      - name: Compute cache keys
+        run: |
+          SEED_HASH=$(sha256sum seed.config | cut -d' ' -f1 | cut -c1-12)
+          echo "SEED_HASH=$SEED_HASH" >> "$GITHUB_ENV"
+          echo "KEY_SUFFIX=${{ github.event.inputs.source_ref }}-${SOURCE_HEAD}-${SEED_HASH}" >> "$GITHUB_ENV"
+          echo "Cache key suffix: ${{ github.event.inputs.source_ref }}-${SOURCE_HEAD}-${SEED_HASH}"
+
+      - name: Cache host tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            lede/build_dir/host
+            lede/staging_dir/host
+          key: k3-host-${{ env.KEY_SUFFIX }}
+          restore-keys: |
+            k3-host-${{ github.event.inputs.source_ref }}-
+            k3-host-
+
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            lede/build_dir/toolchain-*
+            lede/staging_dir/toolchain-*
+          key: k3-toolchain-${{ env.KEY_SUFFIX }}
+          restore-keys: |
+            k3-toolchain-${{ github.event.inputs.source_ref }}-
+            k3-toolchain-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: lede/.ccache
+          key: k3-ccache-${{ env.KEY_SUFFIX }}
+          restore-keys: |
+            k3-ccache-${{ github.event.inputs.source_ref }}-
+            k3-ccache-
+
+      - name: Normalize cached directories
+        run: |
+          mkdir -p lede/.ccache
+          find lede/staging_dir lede/build_dir -maxdepth 3 -type d -exec chmod u+rwx {} + 2>/dev/null || true
+          ccache --max-size=2G || true
+          ccache -s || true
+
+      - name: DIY part 1 (before feeds update)
+        working-directory: lede
+        env:
+          SOURCE_REF: ${{ github.event.inputs.source_ref }}
+        run: bash ../diy-part1.sh
+
+      - name: Update and install feeds
+        working-directory: lede
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          echo "=== installed screen packages ==="
+          ls -d feeds/packages/utils/phicomm-k3screenctrl 2>/dev/null || echo "MISSING: phicomm-k3screenctrl in packages feed"
+          ls -d feeds/luci/applications/luci-app-k3screenctrl 2>/dev/null || echo "MISSING: luci-app-k3screenctrl in luci feed"
+          ls -d feeds/luci/applications/luci-app-tailscale-community 2>/dev/null || echo "MISSING: luci-app-tailscale-community"
+
+      - name: DIY part 2 (after feeds update)
+        working-directory: lede
+        env:
+          SOURCE_REF: ${{ github.event.inputs.source_ref }}
+          UART1_FIX: ${{ github.event.inputs.uart1_fix == 'true' && '1' || '0' }}
+        run: bash ../diy-part2.sh
+
+      - name: Apply seed config
+        working-directory: lede
+        run: |
+          cp ../seed.config .config
+          if [ "${{ github.event.inputs.enable_tailscale }}" != "true" ]; then
+            echo ">>> disabling tailscale in the seed config"
+            sed -i -E '/^CONFIG_PACKAGE_(tailscale|luci-app-tailscale|luci-app-tailscale-community)=y$/d' .config
+          fi
+          make defconfig
+          echo "================= SANITY GATE ================="
+          fail=0
+          check() {
+            if grep -qE "$2" .config; then
+              echo "OK   $1"
+            else
+              echo "FAIL $1  (pattern: $2)"; fail=1
+            fi
+          }
+          check "target bcm53xx"            '^CONFIG_TARGET_bcm53xx=y'
+          check "subtarget generic"         '^CONFIG_TARGET_bcm53xx_generic=y'
+          check "device phicomm_k3"         '^CONFIG_TARGET_DEVICE_bcm53xx_generic_DEVICE_phicomm_k3=y'
+          check "kernel /dev/mem"           '^CONFIG_KERNEL_DEVMEM=y'
+          check "busybox arping"            '^CONFIG_BUSYBOX_CONFIG_ARPING=y'
+          check "phicomm-k3screenctrl"      '^CONFIG_PACKAGE_phicomm-k3screenctrl=y'
+          check "luci-app-k3screenctrl"     '^CONFIG_PACKAGE_luci-app-k3screenctrl=y'
+          check "luci zh_Hans base"         '^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
+          check "bash (screen host.sh)"     '^CONFIG_PACKAGE_bash=y'
+          check "luci-app-upnp"             '^CONFIG_PACKAGE_luci-app-upnp=y'
+          check "luci-app-ddns"             '^CONFIG_PACKAGE_luci-app-ddns=y'
+          check "luci-app-wol"              '^CONFIG_PACKAGE_luci-app-wol=y'
+          if [ "${{ github.event.inputs.enable_tailscale }}" = "true" ]; then
+            check "tailscale"               '^CONFIG_PACKAGE_tailscale=y'
+            # luci 25.12 ships luci-app-tailscale-community, luci 23.05 ships
+            # luci-app-tailscale; only one of them exists per branch.
+            if grep -qE '^CONFIG_PACKAGE_luci-app-tailscale(-community)?=y' .config; then
+              echo "OK   tailscale luci app"
+            else
+              echo "FAIL tailscale luci app"; fail=1
+            fi
+          fi
+          # the lean k3screenctrl must NOT be selected (it collides with
+          # phicomm-k3screenctrl on /usr/bin/k3screenctrl and the init script)
+          if grep -qE '^CONFIG_PACKAGE_k3screenctrl=y' .config; then
+            echo "FAIL lean k3screenctrl is selected together with phicomm-k3screenctrl"; fail=1
+          else
+            echo "OK   no duplicate k3screenctrl"
+          fi
+          if [ "$fail" != "0" ]; then
+            echo "=============== GATE FAILED ==============="
+            grep -nE 'DEVMEM|ARPING|k3screen|tailscale|phicomm' .config || true
+            exit 1
+          fi
+          echo "=============== GATE PASSED ==============="
+
+      - name: Download package sources
+        working-directory: lede
+        run: make download -j"$(nproc)" || make download -j1 V=s
+
+      - name: Compile firmware
+        id: compile
+        working-directory: lede
+        run: |
+          make -j"$(nproc)" || {
+            echo ">>> parallel build failed, retrying with -j1 V=s"
+            make -j1 V=s
+          }
+
+      - name: Collect and validate artifacts
+        if: success()
+        run: |
+          set -e
+          FW_DIR=lede/bin/targets/bcm53xx/generic
+          echo "=== output directory ==="
+          ls -lh "$FW_DIR"
+          TRX=$(find "$FW_DIR" -maxdepth 1 -type f -name '*phicomm*k3*.trx' | head -n1)
+          if [ -z "$TRX" ]; then
+            echo "ERROR: no .trx produced"; exit 1
+          fi
+          SIZE=$(stat -c %s "$TRX")
+          echo "Firmware: $TRX ($SIZE bytes, limit $MAX_IMAGE_BYTES)"
+          if [ "$SIZE" -gt "$MAX_IMAGE_BYTES" ]; then
+            echo "ERROR: image exceeds the K3 firmware partition (try enable_tailscale=false)"; exit 1
+          fi
+          mkdir -p out
+          cp "$TRX" out/
+          find "$FW_DIR" -maxdepth 1 -type f \( -name '*.manifest' -o -name '*.buildinfo' \) -exec cp {} out/ \;
+          ( cd out && sha256sum ./* > "sha256sums.txt" )
+          echo "OUT_FILE=$(basename "$TRX")" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=k3-${SOURCE_HEAD}-$(date +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
+          ls -lh out
+
+      - name: Upload artifacts
+        if: success() && github.event.inputs.upload_artifact == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: K3-firmware-${{ env.SOURCE_HEAD }}
+          path: out/
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Publish release
+        if: success() && github.event.inputs.create_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: K3 ${{ env.SOURCE_HEAD }} (${{ github.event.inputs.source_ref }})
+          body: |
+            Phicomm K3 (bcm53xx) build
+
+            - source : `${{ github.event.inputs.source_ref }}` @ `${{ env.SOURCE_HEAD }}`
+            - target : `bcm53xx/generic` / `phicomm_k3`
+            - image  : `${{ env.OUT_FILE }}`
+            - workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Default LAN IP: `192.168.2.1` / hostname: `Phicomm-K3`
+            Flash via LuCI (keep settings unchecked on first install) or CFE+TFTP.
+          files: out/*
+          prerelease: true
+          draft: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prune old releases
+        if: success() && github.event.inputs.create_release == 'true'
+        uses: dev-drprasad/delete-older-releases@v0.3.4
+        with:
+          keep_latest: 5
+          delete_tags: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Diagnostics
+        if: always()
+        run: |
+          echo "=== disk ==="; df -hT || true
+          echo "=== sizes ==="; du -sh lede/bin lede/build_dir lede/staging_dir lede/dl 2>/dev/null || true
+          echo "=== config tail ==="
+          tail -n 150 lede/.config 2>/dev/null || true
+          echo "=== target packages of interest ==="
+          grep -nE 'k3screen|k3wifi|DEVMEM|ARPING|tailscale' lede/.config 2>/dev/null || true

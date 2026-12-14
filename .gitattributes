@@ -1,0 +1,9 @@
+# Everything in this repo runs on Linux (GitHub Actions / OpenWrt buildroot),
+# so force LF regardless of the local git autocrlf setting.
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.yml   text eol=lf
+*.patch text eol=lf
+*.config text eol=lf
+*.md    text eol=lf

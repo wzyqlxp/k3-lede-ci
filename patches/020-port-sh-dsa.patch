@@ -1,0 +1,48 @@
+--- a/lib/k3screenctrl/port.sh
++++ b/lib/k3screenctrl/port.sh
+@@ -1,10 +1,20 @@
+ #!/bin/sh
+ 
++# DSA-aware port status for Phicomm K3 (OpenWrt 21.02+ / Linux 6.x).
++#
++# bcm53xx switched from swconfig to DSA, so `swconfig dev switch0 ...` no
++# longer exists and the old port indices are meaningless. K3's silkscreen
++# numbering is also reversed with respect to the DSA netdev names:
++#
++#   LAN1 (label) -> lan2   LAN2 (label) -> lan1
++#   LAN3 (label) -> lan3   WAN  (label) -> wan
++#
+ print_eth_port_status() {
+     local port=$1
+ 
+-    # One `swconfig dev switch0 show` wastes more time than 4 `port show`
+-    if [ -n "`swconfig dev switch0 port $port show | grep \"link:up\"`" ]; then
++    # `ip -o link show <dev>` prints flags (incl. LOWER_UP) and the operstate.
++    # Missing device -> no match -> reported as down, which is the safe default.
++    if ip -o link show "$port" 2>/dev/null | grep -qE 'state (UP|UNKNOWN)|LOWER_UP'; then
+         echo 1
+     else
+         echo 0
+@@ -12,15 +22,15 @@
+ }
+ 
+ print_usb_port_status() {
+-    if [ "`ls -1 /sys/bus/usb/devices | wc -l`" -gt 8 ]; then
++    if [ "`ls -1 /sys/bus/usb/devices 2>/dev/null | wc -l`" -gt 8 ]; then
+         echo 1
+     else
+         echo 0
+     fi
+ }
+ 
+-print_eth_port_status 1 # Port 1 is LAN1 on label
+-print_eth_port_status 0 # Port 0 is LAN2 on label
+-print_eth_port_status 2 # LAN3
+-print_eth_port_status 3 # WAN
+-print_usb_port_status
+\ No newline at end of file
++print_eth_port_status lan2 # LAN1 on label
++print_eth_port_status lan1 # LAN2 on label
++print_eth_port_status lan3 # LAN3
++print_eth_port_status wan  # WAN
++print_usb_port_status

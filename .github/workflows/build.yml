@@ -66,7 +66,19 @@ jobs:
 
     steps:
       - name: Checkout builder repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Preflight SSH debug
+        if: github.event.inputs.ssh_debug == 'true'
+        env:
+          ACTOR: ${{ github.actor }}
+        run: |
+          count=$(curl -fsSL "https://api.github.com/users/${ACTOR}/keys" | jq 'length' 2>/dev/null) || count=0
+          if [ "${count:-0}" -eq 0 ]; then
+            echo "::error::ssh_debug=true needs a public SSH key on https://github.com/settings/keys for ${ACTOR}; add one or re-run with ssh_debug=false"
+            exit 1
+          fi
+          echo "OK: ${count} public SSH key(s) registered for ${ACTOR}"
 
       - name: Disk space (before)
         run: |
@@ -74,9 +86,9 @@ jobs:
           du -sh /usr/* 2>/dev/null | sort -rh | head -n 15 || true
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@v2.0.0
         with:
-          tool-cache: true
+          preinstalled-runtimes: true
           android: true
           dotnet: true
           haskell: true
@@ -139,7 +151,7 @@ jobs:
           echo "Cache key suffix: ${{ github.event.inputs.source_ref }}-${SOURCE_HEAD}-${SEED_HASH}"
 
       - name: Cache host tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             lede/build_dir/host
@@ -150,7 +162,7 @@ jobs:
             k3-host-
 
       - name: Cache toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             lede/build_dir/toolchain-*
@@ -161,7 +173,7 @@ jobs:
             k3-toolchain-
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: lede/.ccache
           key: k3-ccache-${{ env.KEY_SUFFIX }}
@@ -226,6 +238,7 @@ jobs:
           check "luci-app-k3screenctrl"     '^CONFIG_PACKAGE_luci-app-k3screenctrl=y'
           check "luci zh_Hans base"         '^CONFIG_PACKAGE_luci-i18n-base-zh-cn=y'
           check "bash (screen host.sh)"     '^CONFIG_PACKAGE_bash=y'
+          check "jq (k3portal status)"      '^CONFIG_PACKAGE_jq=y'
           check "luci-app-upnp"             '^CONFIG_PACKAGE_luci-app-upnp=y'
           check "luci-app-ddns"             '^CONFIG_PACKAGE_luci-app-ddns=y'
           check "luci-app-wol"              '^CONFIG_PACKAGE_luci-app-wol=y'
@@ -292,7 +305,7 @@ jobs:
 
       - name: Upload artifacts
         if: success() && github.event.inputs.upload_artifact == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: K3-firmware-${{ env.SOURCE_HEAD }}
           path: out/
@@ -301,7 +314,7 @@ jobs:
 
       - name: Publish release
         if: success() && github.event.inputs.create_release == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: K3 ${{ env.SOURCE_HEAD }} (${{ github.event.inputs.source_ref }})
@@ -323,12 +336,17 @@ jobs:
 
       - name: Prune old releases
         if: success() && github.event.inputs.create_release == 'true'
-        uses: dev-drprasad/delete-older-releases@v0.3.4
-        with:
-          keep_latest: 5
-          delete_tags: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "Deleting old release: $tag"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done
 
       - name: Diagnostics
         if: always()

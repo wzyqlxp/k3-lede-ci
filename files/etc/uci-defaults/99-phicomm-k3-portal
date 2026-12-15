@@ -1,0 +1,42 @@
+#!/bin/sh
+#
+# Company captive-portal defaults for the Phicomm K3.
+#
+# The K3 uses plain NAT forwarding; downstream devices see the company portal
+# page returned by the company gateway (302).  The settings below only make
+# sure nothing on the K3 gets in the way:
+#
+#  - LAN IPv6 off: downstream cannot bypass the portal over IPv6
+#  - WAN uses the company DNS (peerdns=1, no custom dns list) so portal
+#    hostnames resolve exactly as the company expects
+#  - dnsmasq rebind protection off: the company portal hostname often resolves
+#    to a private address; rebind protection would reject that answer
+#  - wan6 disabled
+#
+# No HTTP interception, port forwarding or DNS rewrite is configured anywhere
+# on the K3.
+#
+uci -q batch <<-EOT
+	set network.lan.ipv6='0'
+	set network.wan.peerdns='1'
+	set dhcp.lan.dhcpv6='disabled'
+	set dhcp.lan.ra='disabled'
+	set dhcp.@dnsmasq[0].rebind_protection='0'
+EOT
+
+if uci -q get network.wan.dns >/dev/null 2>&1; then
+	uci -q delete network.wan.dns
+fi
+if uci -q get network.wan6 >/dev/null 2>&1; then
+	uci -q set network.wan6.proto='none'
+fi
+
+uci -q commit network
+uci -q commit dhcp
+
+[ -x /etc/init.d/k3portalwatch ] && {
+	/etc/init.d/k3portalwatch enable
+	/etc/init.d/k3portalwatch start
+}
+
+exit 0

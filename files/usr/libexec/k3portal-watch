@@ -1,0 +1,87 @@
+#!/bin/sh
+#
+# k3portal-watch -- poll the WAN IPv4 address and publish the portal state.
+#
+# States written to /tmp/k3portal.state:
+#   authorized  WAN IPv4 inside  auth_cidr  (company network grants access)
+#   portal      WAN IPv4 outside auth_cidr  (company portal intercepts HTTP)
+#   pending     no WAN IPv4 yet / invalid address
+#   disabled    k3portal.main.enabled=0
+#   error       auth_cidr is malformed
+#
+# This script never touches netfilter, DNS or routing: it only observes.
+#
+. /usr/libexec/k3portal-lib.sh
+
+STATE=/tmp/k3portal.state
+IPFILE=/tmp/k3portal.ip
+TSFILE=/tmp/k3portal.ts
+SINCEFILE=/tmp/k3portal.since
+
+RUNNING=1
+LAST_STATE=""
+LAST_ERR=""
+
+trap 'RUNNING=0' TERM INT
+
+write_file() {
+	# write_file <path> <content>  (atomic replace)
+	printf '%s\n' "$2" > "$1.tmp" 2>/dev/null && mv -f "$1.tmp" "$1" 2>/dev/null
+}
+
+log_err() {
+	[ "$1" = "$LAST_ERR" ] && return 0
+	LAST_ERR="$1"
+	logger -t k3portal "$1" 2>/dev/null || true
+}
+
+while [ "$RUNNING" = 1 ]; do
+	k3p_read_uci
+
+	state=""
+	ip=""
+	reason=""
+
+	if [ "$K3P_ENABLED" = '0' ]; then
+		state='disabled'
+		reason='k3portal.main.enabled=0'
+	elif ! k3p_cidr_valid "$K3P_CIDR"; then
+		state='error'
+		reason="invalid auth_cidr '$K3P_CIDR'"
+		log_err "invalid auth_cidr '$K3P_CIDR' - keeping state=error, forwarding unaffected"
+	else
+		ip=$(k3p_wan_ip)
+		if [ -z "$ip" ] || ! k3p_is_ipv4 "$ip"; then
+			state='pending'
+			reason='no valid WAN IPv4 address'
+			if [ -n "$ip" ]; then
+				log_err "WAN address '$ip' is not a valid IPv4 address"
+			fi
+		elif k3p_cidr_match "$ip" "$K3P_CIDR"; then
+			state='authorized'
+			reason="$ip in $K3P_CIDR"
+		else
+			state='portal'
+			reason="$ip not in $K3P_CIDR"
+		fi
+	fi
+
+	if [ "$state" != "$LAST_STATE" ]; then
+		logger -t k3portal "state: ${LAST_STATE:-init} -> $state ($reason)" 2>/dev/null || true
+		write_file "$SINCEFILE" "$(date '+%Y-%m-%d %H:%M:%S')"
+		LAST_STATE="$state"
+	fi
+	if [ "$state" != 'error' ]; then
+		LAST_ERR=""
+	fi
+
+	write_file "$STATE" "$state"
+	write_file "$IPFILE" "$ip"
+	write_file "$TSFILE" "$(date '+%Y-%m-%d %H:%M:%S')"
+
+	i=0
+	while [ "$i" -lt "$K3P_INTERVAL" ] && [ "$RUNNING" = 1 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+done

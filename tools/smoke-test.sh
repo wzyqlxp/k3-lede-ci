@@ -98,6 +98,81 @@ done
 [ -x "$T/package/base-files/files/etc/uci-defaults/99-phicomm-k3" ] \
   && echo "  OK   uci-defaults executable" || { echo "  FAIL uci-defaults missing/not executable"; fail=1; }
 
+# ---------------------------------------------------------------- k3portal files
+echo "=== k3portal files installed ==="
+for f in \
+  etc/config/k3portal \
+  etc/init.d/k3portalwatch \
+  usr/libexec/k3portal-lib.sh \
+  usr/libexec/k3portal-watch \
+  usr/bin/k3portal \
+  etc/uci-defaults/99-phicomm-k3-portal; do
+  if [ -f "$T/package/base-files/files/$f" ]; then
+    echo "  OK   portal file present: $f"
+  else
+    echo "  FAIL portal file missing: $f"; fail=1
+  fi
+done
+for f in \
+  etc/init.d/k3portalwatch \
+  usr/libexec/k3portal-lib.sh \
+  usr/libexec/k3portal-watch \
+  usr/bin/k3portal \
+  etc/uci-defaults/99-phicomm-k3-portal; do
+  if [ -x "$T/package/base-files/files/$f" ]; then
+    echo "  OK   portal file executable: $f"
+  else
+    echo "  FAIL portal file not executable: $f"; fail=1
+  fi
+done
+
+echo "=== k3portal script syntax ==="
+for f in \
+  etc/init.d/k3portalwatch \
+  usr/libexec/k3portal-lib.sh \
+  usr/libexec/k3portal-watch \
+  usr/bin/k3portal \
+  etc/uci-defaults/99-phicomm-k3-portal; do
+  if sh -n "$T/package/base-files/files/$f" 2>/dev/null; then
+    echo "  OK   sh -n: $f"
+  else
+    echo "  FAIL sh -n: $f"; fail=1
+  fi
+done
+
+echo "=== k3portal CIDR matching ==="
+# shellcheck disable=SC1091
+. "$T/package/base-files/files/usr/libexec/k3portal-lib.sh"
+ci_check() {
+  if k3p_cidr_match "$1" "$2"; then got=1; else got=0; fi
+  check "match $1 in $2" "$got" "$3"
+}
+ci_check 10.20.132.5  10.20.132.0/24 1
+ci_check 10.20.133.5  10.20.132.0/24 0
+ci_check 10.20.131.255 10.20.132.0/24 0
+ci_check 10.20.132.255 10.20.132.0/24 1
+ci_check 10.20.132.1  10.20.0.0/16  1
+ci_check 10.20.132.1  10.20.132.1/32 1
+ci_check 999.1.1.1    10.20.132.0/24 0
+ci_check 10.20.132.1  10.20.132.0/33 0
+
+echo "=== k3portal defaults / no interception ==="
+check "auth_cidr default" "$(grep -o "option auth_cidr '10.20.132.0/24'" "$T/package/base-files/files/etc/config/k3portal" | wc -l)" "1"
+for pat in "ipv6='0'" "rebind_protection='0'" "k3portalwatch enable"; do
+  if grep -qF "$pat" "$T/package/base-files/files/etc/uci-defaults/99-phicomm-k3-portal"; then
+    echo "  OK   portal uci-defaults contains: $pat"
+  else
+    echo "  FAIL portal uci-defaults missing: $pat"; fail=1
+  fi
+done
+if grep -nE 'redirect|dnat|tproxy' "$T/package/base-files/files/etc/uci-defaults/99-phicomm-k3-portal" \
+     "$T/package/base-files/files/usr/libexec/"* \
+     "$T/package/base-files/files/usr/bin/k3portal" >/dev/null 2>&1; then
+  echo "  FAIL k3portal files must not add HTTP redirect/DNAT/tproxy rules"; fail=1
+else
+  echo "  OK   no HTTP interception rules in k3portal files"
+fi
+
 # ---------------------------------------------------------------- part 2 guards
 echo "=== diy-part2.sh fails loudly when a feed is missing ==="
 T=$(mk_tree); cd "$T" || exit 1

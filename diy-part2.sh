@@ -167,6 +167,40 @@ else
 fi
 
 # ===========================================================================
+# 5b. company captive-portal state tracker (k3portal)
+#
+# The K3 only does plain NAT forwarding: the company gateway answers
+# unauthenticated HTTP requests with a 302 to its portal, so the real portal
+# page is rendered by the downstream device's own browser.  These files only
+# observe the WAN IPv4 address and report whether it is inside the company
+# authenticated subnet.  They never touch netfilter, DNS or routing.
+#
+# Files live in files/ next to this script and are installed into
+# package/base-files/files/ (base-files is always part of the image).
+# ===========================================================================
+PORTAL_SRC="$SCRIPT_DIR/files"
+if [ -d "$PORTAL_SRC" ]; then
+  cp -a "$PORTAL_SRC/." "package/base-files/files/"
+  for f in \
+    package/base-files/files/etc/init.d/k3portalwatch \
+    package/base-files/files/usr/libexec/k3portal-lib.sh \
+    package/base-files/files/usr/libexec/k3portal-watch \
+    package/base-files/files/usr/bin/k3portal \
+    package/base-files/files/etc/uci-defaults/99-phicomm-k3-portal; do
+    [ -f "$f" ] || die "portal file missing after copy: $f"
+  done
+  chmod +x \
+    package/base-files/files/etc/init.d/k3portalwatch \
+    package/base-files/files/usr/libexec/k3portal-lib.sh \
+    package/base-files/files/usr/libexec/k3portal-watch \
+    package/base-files/files/usr/bin/k3portal \
+    package/base-files/files/etc/uci-defaults/99-phicomm-k3-portal
+  log "portal files installed from $PORTAL_SRC"
+else
+  warn "$PORTAL_SRC not found - k3portal not installed"
+fi
+
+# ===========================================================================
 # 6. default runtime configuration
 #
 # base-files is always installed, so its uci-defaults are a reliable place
@@ -221,5 +255,6 @@ echo "screen drv  : $SC_DIR"
 echo "screen luci : $SC_LUCI_DIR"
 echo "patches     : $(ls -1 "$PDIR" 2>/dev/null | tr '\n' ' ')"
 echo "uart1 fix   : $UART1_FIX"
+echo "portal      : k3portal (files/ -> package/base-files/files)"
 echo "========================================="
 log "done"

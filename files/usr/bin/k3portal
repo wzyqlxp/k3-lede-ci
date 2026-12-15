@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# k3portal -- show the company captive-portal state (diagnostics only).
+#
+# Usage: k3portal [status]
+#
+. /usr/libexec/k3portal-lib.sh
+
+k3p_read_uci
+
+state=$(cat /tmp/k3portal.state 2>/dev/null || echo unknown)
+ip=$(cat /tmp/k3portal.ip 2>/dev/null || true)
+since=$(cat /tmp/k3portal.since 2>/dev/null || true)
+ts=$(cat /tmp/k3portal.ts 2>/dev/null || true)
+
+case "$state" in
+	authorized) reason="$ip in $K3P_CIDR (company network grants access)" ;;
+	portal)     reason="$ip not in $K3P_CIDR (company portal intercepts downstream HTTP)" ;;
+	pending)    reason="no valid WAN IPv4 address" ;;
+	disabled)   reason="k3portal.main.enabled=0" ;;
+	error)      reason="auth_cidr '$K3P_CIDR' is invalid" ;;
+	*)          reason="state file not written yet" ;;
+esac
+
+printf 'state      : %s\n' "$state"
+printf 'wan_ip     : %s\n' "${ip:-<none>}"
+printf 'auth_cidr  : %s\n' "$K3P_CIDR"
+printf 'reason     : %s\n' "$reason"
+printf 'enabled    : %s\n' "$K3P_ENABLED"
+printf 'interval   : %s\n' "$K3P_INTERVAL"
+printf 'since      : %s\n' "${since:-<unknown>}"
+printf 'checked    : %s\n' "${ts:-<unknown>}"
+printf 'note       : K3 only does NAT forwarding; the portal page is rendered by the downstream device browser.\n'

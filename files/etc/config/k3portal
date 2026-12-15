@@ -1,0 +1,17 @@
+#
+# k3portal -- company captive-portal state tracker (Phicomm K3)
+#
+# The K3 only performs plain NAT forwarding.  The company gateway answers
+# unauthenticated HTTP requests with a 302 to its portal, so the real portal
+# page (and its QR code) is rendered by the downstream device's own browser.
+# This daemon does NOT intercept, proxy or rewrite anything: it only observes
+# the WAN IPv4 address and reports the state.
+#
+#   WAN IPv4 inside  auth_cidr  -> authorized
+#   WAN IPv4 outside auth_cidr  -> portal (company portal will be shown downstream)
+#   no / invalid WAN IPv4       -> pending
+#
+config k3portal 'main'
+	option enabled '1'
+	option auth_cidr '10.20.132.0/24'
+	option interval '5'

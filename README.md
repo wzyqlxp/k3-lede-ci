@@ -31,7 +31,7 @@ gh workflow run build.yml \
 | `upload_artifact` | `true` | 上传 Actions artifact（保留 5 天） |
 | `enable_tailscale` | `true` | 是否编入 `tailscale` + LuCI 面板 |
 | `uart1_fix` | `false` | 仅当固件起来后 `ls /dev/ttyS1` 为空时才打开 |
-| `ssh_debug` | `false` | 开 tmate（仅仓库 owner 可连），用于调试编译失败 |
+| `ssh_debug` | `false` | 开 tmate（仅仓库 owner 可连），用于调试编译失败；需先在 GitHub 账号注册公开 SSH key |
 
 ---
 
@@ -41,8 +41,14 @@ gh workflow run build.yml \
 .
 ├── .github/workflows/build.yml   # 工作流：清盘 → 依赖 → 拉源 → DIY → 门禁 → 编译 → Release
 ├── diy-part1.sh                  # feeds 更新前：钉 luci 分支、加第三方源
-├── diy-part2.sh                  # feeds 更新后：默认 IP/主机名、屏幕驱动修复、uci 默认值
+├── diy-part2.sh                  # feeds 更新后：默认 IP/主机名、屏幕驱动修复、uci 默认值、安装 k3portal
 ├── seed.config                   # 精简种子配置，make defconfig 自动补依赖
+├── files/                        # 由 diy-part2.sh 拷进 package/base-files/files/
+│   ├── etc/config/k3portal       # 门户状态判定配置（auth_cidr 默认 10.20.132.0/24）
+│   ├── etc/init.d/k3portalwatch  # 状态轮询服务（只观测，不改防火墙）
+│   ├── etc/uci-defaults/99-phicomm-k3-portal  # LAN IPv6 关闭、WAN DNS 透传等默认值
+│   ├── usr/libexec/k3portal-lib.sh / k3portal-watch
+│   └── usr/bin/k3portal          # 诊断命令
 ├── patches/                      # 已逐条验证过的补丁（diy-part2.sh 会拷进包里）
 │   ├── 000-infocenter-uaf.patch  # k3screenctrl 段错误修复
 │   ├── 020-port-sh-dsa.patch     # DSA 端口状态修复
@@ -157,6 +163,42 @@ Lean 里存在**两套同功能、互相冲突**的实现（issue
 **根目录就是 Makefile 的单包仓库（如 `lwz322/k3screenctrl`）不能当 feed 用**，
 必须 clone 到 `package/`。所以第三方源这里只用真正的多包 feed。
 
+### 3.7 公司网络认证页透传（k3portal）
+
+公司网络首次连入会被网关劫持到认证页（钉钉扫码）。K3 **不做任何重定向、代理或伪造**：
+下游设备（电脑/手机）的 HTTP 请求经 NAT 出去，公司网关对未认证源 IP 返回 302 到它的 portal，
+下游设备自己的浏览器就会渲染真实的认证页（含动态二维码/JS），扫码后正常回跳。
+
+K3 上只装了状态观测服务 `k3portal-watch`，按用户规则判定：
+
+| WAN IPv4 | 状态 | 含义 |
+|---|---|---|
+| 在 `k3portal.main.auth_cidr`（默认 `10.20.132.0/24`）内 | `authorized` | 已认证，正常上网 |
+| 不在该网段（含未拿到 IP） | `portal` / `pending` | 网关会劫持下游 HTTP 到公司 portal |
+
+它不是门控逻辑：状态判定只写 `/tmp/k3portal.state`、打日志、供 `k3portal status` 查看，
+**不参与转发，也不影响认证页透传**。改网段只需在 LuCI/命令行改一个 UCI 值：
+
+```sh
+uci set k3portal.main.auth_cidr='10.20.132.0/24'
+uci commit k3portal
+k3portal status
+```
+
+`99-phicomm-k3-portal` 还做了几件保证透传的事：关闭 LAN IPv6（防止下游走 IPv6 绕过门户）、
+WAN 使用公司 DNS（`peerdns=1`，不写自定义 DNS）、`wan6` 设为 `none`、
+关闭 dnsmasq `rebind_protection`（公司 portal 域名常解析到内网地址，否则会被拒绝解析）。
+
+**注意**：
+- 认证绑定对象取决于公司实现。NAT 下公司只看到 K3 的 WAN MAC，认证状态对整个 K3 生效，
+  下游设备共享这一放行状态；若 IT 要求每台下游设备独立认证，需要改成桥接/AP 模式（K3 关 DHCP/NAT）。
+- 下游访问 HTTPS 或 HSTS 站点时门户可能不弹，可用系统 CNA 探测或手动打开一个 HTTP 站点触发。
+- 下游客户端若开 DoH/VPN/代理/自身 IPv6，可能绕过或无法加载门户，认证时需关闭。
+- 认证期间建议停用 Tailscale（出口节点/子网路由会干扰门户）。
+
+验收：下游打开 `http://neverssl.com` → 出现公司真实认证页 → 钉钉扫码 → 页面回跳；
+`k3portal status` 的 `state` 从 `portal` 变为 `authorized`（WAN 拿到 `10.20.132.x`）。
+
 ---
 
 ## 4. 固件内容
@@ -170,9 +212,10 @@ Lean 里存在**两套同功能、互相冲突**的实现（issue
 | 加速 | `kmod-nft-offload`、`kmod-tcp-bbr` |
 | VPN | `tailscale` + LuCI 面板 |
 | 无线 | `kmod-brcmfmac` + `k3wifi`(4366c blob) + `wpad-openssl` |
+| 公司门户 | `k3portal`（WAN IPv4 状态观测 + `k3portal status`，不做任何 HTTP 改写） |
 
 **默认值**：LAN `192.168.2.1`、主机名 `Phicomm-K3`、时区 `CST-8`、界面中文、
-屏幕 30s 熄屏 / 2s 刷新 / 关天气（免 API key）。
+屏幕 30s 熄屏 / 2s 刷新 / 关天气（免 API key）、`k3portal` 认证网段 `10.20.132.0/24`。
 
 **体积**：K3 的 `firmware` 分区是 `0x7C00000`（124 MiB）。工作流会 `stat` 校验 `.trx` 大小，
 超限直接失败并提示关掉 `enable_tailscale`（Tailscale 的静态 Go 二进制是大头）。
@@ -196,6 +239,8 @@ Lean 里存在**两套同功能、互相冲突**的实现（issue
 - [ ] `tailscale status` 能拉起登录链接
 - [ ] 屏幕端口图标与实际插拔一致（DSA 补丁生效）
 - [ ] UPnP / DDNS / WOL 菜单可用
+- [ ] WAN 接公司网拿到非 `10.20.132.x` 地址时，下游打开 HTTP 站点出现公司认证页并可扫码
+- [ ] 认证后 `k3portal status` 显示 `authorized`（WAN 拿到 `10.20.132.x`），下游正常上网
 
 若屏幕不亮：`ls /dev/ttyS1`。**没有这个设备**才用 `uart1_fix=true` 重编。
 
@@ -214,7 +259,8 @@ python -c "import yaml;yaml.safe_load(open('.github/workflows/build.yml'))"
 bash tools/smoke-test.sh
 ```
 
-`tools/smoke-test.sh` 覆盖 24 项断言，全部通过后再推 CI，能省掉一整轮 2 小时的失败编译。
+`tools/smoke-test.sh` 覆盖原有 24 项断言以及 k3portal 文件安装、脚本语法、CIDR 判定、
+默认值与"无 HTTP 拦截规则"检查，全部通过后再推 CI，能省掉一整轮 2 小时的失败编译。
 
 ---
 
@@ -226,8 +272,12 @@ bash tools/smoke-test.sh
 | `make defconfig` 后没有 `luci-app-k3screenctrl` | 一定是 `KERNEL_DEVMEM`/`ARPING` 没打开，看门禁输出 |
 | patch 预检 WARN | 上游改了脚本，补丁自动跳过（编译继续），屏幕部分功能可能缺失 |
 | 编译 OOM / 随机失败 | 工作流已自动回退 `make -j1 V=s`；再失败用 `ssh_debug=true` 进去看 |
+| `Error: No public SSH keys registered with ...` | `ssh_debug=true` 要求该账号在 GitHub 注册过公开 SSH key。到 [Settings → SSH and GPG keys](https://github.com/settings/keys) 添加，或改用 `ssh_debug=false` 重新触发（工作流的 preflight 会在早期直接失败并提示） |
 | 镜像超过 124 MiB | `enable_tailscale=false` 重编 |
 | 磁盘不足 | 已做两道清理；仍不足时把 `large-packages` 也打开 |
+| 下游打不开公司门户页 | 用 `k3portal status` 看状态；确认下游没开 DoH/VPN/IPv6；用 HTTP 站点触发（HTTPS/HSTS 可能不弹） |
+| `k3portal` 状态一直 `pending` | WAN 没拿到合法 IPv4，检查 DHCP/网线；`k3portal` 只观测，不影响转发 |
+| 认证网段变了 | `uci set k3portal.main.auth_cidr='<新CIDR>' && uci commit k3portal`，5 秒内生效 |
 
 ---
 

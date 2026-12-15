@@ -231,7 +231,7 @@ jobs:
           }
           check "target bcm53xx"            '^CONFIG_TARGET_bcm53xx=y'
           check "subtarget generic"         '^CONFIG_TARGET_bcm53xx_generic=y'
-          check "device phicomm_k3"         '^CONFIG_TARGET_DEVICE_bcm53xx_generic_DEVICE_phicomm_k3=y'
+          check "device phicomm_k3"         '^CONFIG_TARGET_bcm53xx_generic_DEVICE_phicomm_k3=y'
           check "kernel /dev/mem"           '^CONFIG_KERNEL_DEVMEM=y'
           check "busybox custom menu"       '^CONFIG_BUSYBOX_CUSTOM=y'
           check "busybox arping"            '^CONFIG_BUSYBOX_CONFIG_ARPING=y'

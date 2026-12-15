@@ -1,0 +1,5 @@
+chain kylin_postrouting {
+    type filter hook postrouting priority mangle; policy accept;
+    meta nfproto ipv4 oifname "wan" ip ttl set 64 counter comment "Kylin: egress TTL 64"
+    oifname "wan" tcp flags syn tcp option maxseg size set 1460 counter comment "Kylin: MSS 1460"
+}

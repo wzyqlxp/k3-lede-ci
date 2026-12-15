@@ -1,0 +1,66 @@
+#!/bin/sh
+#
+# Kylin V10 fingerprint + transparent-proxy first-boot defaults.
+#
+#  1. WAN MAC -> Realtek-style PC OUI (erases the Phicomm OUI on the WAN,
+#     which is the most obvious "this box is a router" giveaway).
+#  2. sing-box enabled: LAN TCP 80/443 is redirected into it by
+#     /etc/nftables.d/25-kylin-proxy.nft; sing-box terminates the connection
+#     and re-emits it from the local kernel stack, so upstream observers see
+#     a single host with the Kylin-tuned TCP fingerprint (99-kylin.conf +
+#     20-kylin-mangle.nft).
+#
+# The sing-box package ships its own /etc/config/sing-box and
+# /etc/sing-box/config.json, so both are rewritten here instead of being
+# shipped from files/ (would collide with the package).
+
+# 1. WAN MAC: the wan device section is unnamed in the default network
+#    config; match it by name=wan rather than by index.
+for i in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='wan'$/\1/p"); do
+	uci -q set network.$i.macaddr='00:e0:4c:8a:3f:2d'
+done
+uci -q commit network
+
+# 2. sing-box: enable the procd service. uci set <cfg>.main=<type> both
+#    creates the named section when missing and is a no-op when present.
+if [ -f /etc/config/sing-box ]; then
+	uci -q set sing-box.main=sing-box
+	uci -q set sing-box.main.enabled='1'
+	uci -q set sing-box.main.conffile='/etc/sing-box/config.json'
+	uci -q commit sing-box
+	/etc/init.d/sing-box enable
+fi
+
+# 3. sing-box runtime config: redirect inbound must listen on the LAN
+#    bridge address (nftables REDIRECT rewrites the destination to the
+#    ingress interface address, NOT 127.0.0.1), direct outbound re-emits
+#    from the local stack. Listening only on br-lan also keeps :7812 off
+#    the WAN side.
+mkdir -p /etc/sing-box
+cat > /etc/sing-box/config.json <<'EOC'
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "redirect",
+      "tag": "tcp-in",
+      "listen": "192.168.2.1",
+      "listen_port": 7812
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct-out"
+    }
+  ],
+  "route": {
+    "final": "direct-out"
+  }
+}
+EOC
+
+exit 0

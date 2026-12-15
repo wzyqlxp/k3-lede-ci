@@ -115,7 +115,11 @@ Lean 里存在**两套同功能、互相冲突**的实现（issue
 而 `target/linux/generic/config-6.18` 默认是 `# CONFIG_DEVMEM is not set`。
 **不显式打开 `CONFIG_KERNEL_DEVMEM=y`，整个包在 menuconfig 里直接被隐藏**——
 这就是论坛上大量「编译了固件但没有屏幕菜单」的根因。
-`seed.config` 里显式写了这两行，工作流还在 `make defconfig` 之后做了门禁校验。
+`seed.config` 里显式写了这些行，工作流还在 `make defconfig` 之后做了门禁校验。
+
+注意：`BUSYBOX_CONFIG_*` 只在 `CONFIG_BUSYBOX_CUSTOM=y` 时才会被 Kconfig 定义
+（否则只有 `BUSYBOX_DEFAULT_*`，而 `DEFAULT_ARPING` 默认是 n），所以
+`CONFIG_BUSYBOX_CUSTOM=y` 必须一起打开，跳过它同样会让屏幕包从菜单消失。
 
 `/sys/class/gpio` 路径由 `generic/config-6.18` 的 `GPIO_SYSFS=y` + `GPIO_SYSFS_LEGACY=y` 保障
 （旧的全局 GPIO 编号可用，`k3screenctrl` 依赖它复位屏幕）。

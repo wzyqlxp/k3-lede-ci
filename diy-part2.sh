@@ -115,6 +115,10 @@ done
 
 # The package build applies patches from ./patches with -p1 (patch-kernel.sh).
 # Fail loudly here rather than half-way through a 90 minute kernel build.
+# PDIR is relative to the lede tree, so make it absolute before we cd elsewhere
+# for the dry-run (a relative redirection inside `cd "$TMPD"` fails with
+# "No such file or directory" and would wrongly disable every patch).
+PDIR_ABS="$(cd "$PDIR" && pwd)"
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 for p in 000-infocenter-uaf.patch 020-port-sh-dsa.patch 030-host-sh-fw4.patch; do
@@ -123,9 +127,10 @@ for p in 000-infocenter-uaf.patch 020-port-sh-dsa.patch 030-host-sh-fw4.patch; d
     020-*) UPD_URL="https://github.com/lwz322/k3screenctrl/raw/d8896cfad4bdf39f58999f9420807f986300bada/lib/k3screenctrl/port.sh"; tgt="lib/k3screenctrl/port.sh" ;;
     030-*) UPD_URL="https://github.com/lwz322/k3screenctrl/raw/d8896cfad4bdf39f58999f9420807f986300bada/lib/k3screenctrl/host.sh"; tgt="lib/k3screenctrl/host.sh" ;;
   esac
-  mkdir -p "$TMPD/$(dirname "$tgt")"
-  if wget -q -T 20 -O "$TMPD/$tgt" "$UPD_URL"; then
-    if ( cd "$TMPD" && patch -p1 --dry-run --silent < "$PDIR/$p" >/dev/null 2>&1 ); then
+  T="$TMPD/${p%.patch}"
+  mkdir -p "$T/$(dirname "$tgt")"
+  if wget -q -T 20 -O "$T/$tgt" "$UPD_URL"; then
+    if ( cd "$T" && patch -p1 --dry-run --silent < "$PDIR_ABS/$p" >/dev/null 2>&1 ); then
       log "patch pre-flight OK: $p ($tgt)"
     else
       warn "patch pre-flight FAILED for $p - upstream changed, disabling it"
@@ -134,7 +139,6 @@ for p in 000-infocenter-uaf.patch 020-port-sh-dsa.patch 030-host-sh-fw4.patch; d
   else
     warn "could not fetch $UPD_URL - skipping pre-flight for $p"
   fi
-  rm -rf "$TMPD"; mkdir -p "$TMPD"
 done
 
 log "screen patches installed into $PDIR:"

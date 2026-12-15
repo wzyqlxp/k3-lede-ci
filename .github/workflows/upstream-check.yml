@@ -1,0 +1,80 @@
+#
+# Upstream change sentinel for k3-lede-ci
+#
+# Checks coolsnowwolf/lede master every 6 hours. If the upstream HEAD has
+# never been built (no matching release tag "k3-<head>-<date>"), dispatch
+# build.yml once.
+#
+# State storage: existing releases themselves. No state file, no cache,
+# no extra secrets needed.
+#
+# Notes:
+#   * GitHub disables scheduled workflows after 60 days without repo
+#     activity; any push or manual run re-arms it.
+#   * Manual dispatch available for testing.
+#
+
+name: Upstream-Check
+
+on:
+  schedule:
+    # every 6 hours at :17 (avoid the top-of-hour GitHub Actions load spike)
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check upstream & dispatch build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Compare upstream HEAD with already-built releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          UPSTREAM=$(git ls-remote https://github.com/coolsnowwolf/lede refs/heads/master | cut -f1)
+          if [ -z "$UPSTREAM" ]; then
+            echo "::error::failed to resolve upstream master HEAD"; exit 1
+          fi
+          SHORT="${UPSTREAM:0:7}"
+          echo "Upstream master HEAD: $UPSTREAM ($SHORT)"
+          echo "UPSTREAM=$UPSTREAM" >> "$GITHUB_ENV"
+
+          # release tags look like: k3-<7-char-source-head>-<yyyymmdd-hhmm>
+          BUILT=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --json tagName \
+            --jq '[.[].tagName
+                   | select(startswith("k3-"))
+                   | split("-")[1]] | unique | join(" ")') || BUILT=""
+          echo "Already-built source heads: ${BUILT:-<none>}"
+
+          if [[ " ${BUILT:-} " == *" $SHORT "* ]]; then
+            echo "Upstream $SHORT is already built. Nothing to do."
+            echo "dispatched=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New upstream commit $SHORT -> dispatching build.yml"
+            gh workflow run build.yml --repo "$GITHUB_REPOSITORY" \
+              -f source_ref=master \
+              -f create_release=true \
+              -f upload_artifact=true \
+              -f enable_tailscale=true
+            echo "dispatched=true" >> "$GITHUB_OUTPUT"
+          fi
+        id: check
+
+      - name: Summary
+        run: |
+          {
+            echo "### Upstream check"
+            echo "- upstream master: \`${UPSTREAM:-n/a}\`"
+            echo "- build dispatched: \`${{ steps.check.outputs.dispatched }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

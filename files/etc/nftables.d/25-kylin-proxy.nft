@@ -8,3 +8,12 @@ chain kylin_proxy_filter {
     type filter hook prerouting priority -105; policy accept;
     iifname "br-lan" ip daddr != 192.168.2.0/24 udp dport 443 counter drop comment "drop QUIC, force TCP fallback"
 }
+
+# Break sing-box's redirect self-loop: a locally originated connection to the
+# redirect listener (192.168.2.1:7812) is accepted by the redirect inbound with
+# SO_ORIGINAL_DST == 192.168.2.1:7812 and re-emitted to itself forever.
+# LAN traffic still reaches :7812 via prerouting; only local connects are dropped.
+chain kylin_proxy_guard {
+    type filter hook output priority filter; policy accept;
+    ip daddr 192.168.2.1 tcp dport 7812 counter drop comment "Kylin: block sing-box self-connect loop"
+}

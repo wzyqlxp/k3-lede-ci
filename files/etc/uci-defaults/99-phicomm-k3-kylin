@@ -92,4 +92,32 @@ if uci -q get wireless.radio0 >/dev/null; then
 	uci -q commit wireless
 fi
 
+# 5. Port forwards: WAN TCP 3389 -> LAN 192.168.2.110:3389 (RDP host),
+#    WAN TCP 80/443 -> LAN 192.168.2.253:80/443 (ESXi Host Client).
+#    fw4 auto-generates the DNAT rule, the "Accept port forwards" forward
+#    rule and LAN->WAN-IP reflection; the target host need not exist yet.
+uci -q set firewall.rdp_3389_110=redirect
+uci -q set firewall.rdp_3389_110.name='RDP-3389-to-192.168.2.110'
+uci -q set firewall.rdp_3389_110.src='wan'
+uci -q set firewall.rdp_3389_110.dest='lan'
+uci -q set firewall.rdp_3389_110.proto='tcp'
+uci -q set firewall.rdp_3389_110.src_dport='3389'
+uci -q set firewall.rdp_3389_110.dest_ip='192.168.2.110'
+uci -q set firewall.rdp_3389_110.dest_port='3389'
+uci -q set firewall.rdp_3389_110.target='DNAT'
+
+for p in 80 443; do
+	s="esxi_${p}_253"
+	uci -q set firewall.$s=redirect
+	uci -q set firewall.$s.name="ESXi-${p}-to-192.168.2.253"
+	uci -q set firewall.$s.src='wan'
+	uci -q set firewall.$s.dest='lan'
+	uci -q set firewall.$s.proto='tcp'
+	uci -q set firewall.$s.src_dport="$p"
+	uci -q set firewall.$s.dest_ip='192.168.2.253'
+	uci -q set firewall.$s.dest_port="$p"
+	uci -q set firewall.$s.target='DNAT'
+done
+uci -q commit firewall
+
 exit 0

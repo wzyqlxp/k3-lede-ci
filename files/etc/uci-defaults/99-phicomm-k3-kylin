@@ -67,14 +67,15 @@ EOC
 #    SSID) with the live-verified settings from the flashed K3. Section
 #    names radio0/radio1 + default_radio0/default_radio1 are what
 #    /bin/config_generate deterministically creates for the K3's two
-#    radios. The per-iface macaddr values are Realtek-style PC WiFi OUIs,
-#    consistent with the WAN MAC spoof above.
+#    radios. The 2.4 GHz and 5 GHz SSIDs are split (K3Pro_2G / K3Pro_5G)
+#    while sharing the same WPA2 key. The per-iface macaddr values are
+#    Realtek-style PC WiFi OUIs, consistent with the WAN MAC spoof above.
 if uci -q get wireless.radio0 >/dev/null; then
 	uci -q set wireless.radio0.disabled='0'
 	uci -q set wireless.radio0.channel='1'
 	uci -q set wireless.radio0.htmode='HT20'
 	uci -q set wireless.radio0.country='CN'
-	uci -q set wireless.default_radio0.ssid='K3Pro'
+	uci -q set wireless.default_radio0.ssid='K3Pro_2G'
 	uci -q set wireless.default_radio0.encryption='psk2'
 	uci -q set wireless.default_radio0.key='cjlsp@13148'
 	uci -q set wireless.default_radio0.disabled='0'
@@ -83,7 +84,7 @@ if uci -q get wireless.radio0 >/dev/null; then
 	uci -q set wireless.radio1.channel='36'
 	uci -q set wireless.radio1.htmode='VHT80'
 	uci -q set wireless.radio1.country='CN'
-	uci -q set wireless.default_radio1.ssid='K3Pro'
+	uci -q set wireless.default_radio1.ssid='K3Pro_5G'
 	uci -q set wireless.default_radio1.encryption='psk2'
 	uci -q set wireless.default_radio1.key='cjlsp@13148'
 	uci -q set wireless.default_radio1.disabled='0'

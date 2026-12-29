@@ -272,6 +272,7 @@ bash tools/smoke-test.sh
 
 | 症状 | 处理 |
 |---|---|
+| Upstream-Check 报 `could not create workflow dispatch event: HTTP 403: Resource not accessible by integration`（日志标题常被误看成「编译失败」，实际 build.yml 根本没被触发） | 调度方工作流缺少 `actions: write`。`.github/workflows/upstream-check.yml` 的 `permissions` 需包含 `contents: read` + `actions: write`；补上后手动跑一次 Upstream-Check 验证。不需要 PAT / GitHub App，也不用改仓库默认权限 |
 | 门禁 `GATE FAILED` | 看日志里打印的 `.config` 相关行；通常是上游改了包名/符号 |
 | `make defconfig` 后没有 `luci-app-k3screenctrl` | 一定是 `KERNEL_DEVMEM`/`ARPING` 没打开，看门禁输出 |
 | patch 预检 WARN | 上游改了脚本，补丁自动跳过（编译继续），屏幕部分功能可能缺失 |

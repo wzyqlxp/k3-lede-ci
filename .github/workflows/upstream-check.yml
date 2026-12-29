@@ -23,7 +23,11 @@ on:
   workflow_dispatch:
 
 permissions:
+  # contents: read -> gh release list (已构建 HEAD 查重)
+  # actions: write -> gh workflow run build.yml（dispatch 需要 actions: write，
+  #                 缺少时报 HTTP 403 Resource not accessible by integration）
   contents: read
+  actions: write
 
 concurrency:
   group: upstream-check

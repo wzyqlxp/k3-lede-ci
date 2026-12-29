@@ -330,8 +330,10 @@ jobs:
             Default LAN IP: `192.168.2.1` / hostname: `Phicomm-K3`
             Flash via LuCI (keep settings unchecked on first install) or CFE+TFTP.
           files: out/*
-          prerelease: true
+          prerelease: false
           draft: false
+          # 明确标记为 Latest，保证 Releases 首页/最新发布里能直接看到固件
+          make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

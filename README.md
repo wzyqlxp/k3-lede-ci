@@ -27,7 +27,7 @@ gh workflow run build.yml \
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `source_ref` | `master` | LEDE 分支 / tag / commit。`master` = kernel 6.18 + apk + firewall4；`20251001` = kernel 6.6 + opkg + firewall3 |
-| `create_release` | `true` | 发布 Release（保留最近 5 个） |
+| `create_release` | `true` | 发布 Release（标记为 Latest，保留最近 5 个） |
 | `upload_artifact` | `true` | 上传 Actions artifact（保留 5 天） |
 | `enable_tailscale` | `true` | 是否编入 `tailscale` + LuCI 面板 |
 | `uart1_fix` | `false` | 仅当固件起来后 `ls /dev/ttyS1` 为空时才打开 |

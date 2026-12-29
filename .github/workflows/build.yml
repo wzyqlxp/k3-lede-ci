@@ -167,10 +167,11 @@ jobs:
           path: |
             lede/build_dir/toolchain-*
             lede/staging_dir/toolchain-*
+          # 只按精确 key 命中：toolchain 缓存里带 target 的 musl 头文件，若借
+          # restore-key 恢复旧 commit 的 staging_dir，host binutils 等宿主工具
+          # 会误用 ARM 头文件（undefined reference to __stat_time64）。跨 commit
+          # 不复用，保证 toolchain 干净重建；同 commit 重跑仍可直接命中。
           key: k3-toolchain-${{ env.KEY_SUFFIX }}
-          restore-keys: |
-            k3-toolchain-${{ github.event.inputs.source_ref }}-
-            k3-toolchain-
 
       - name: Cache ccache
         uses: actions/cache@v6

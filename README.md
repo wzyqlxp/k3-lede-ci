@@ -48,7 +48,9 @@ gh workflow run build.yml \
 │   ├── etc/init.d/k3portalwatch  # 状态轮询服务（只观测，不改防火墙）
 │   ├── etc/uci-defaults/99-phicomm-k3-portal  # LAN IPv6 关闭、WAN DNS 透传等默认值
 │   ├── usr/libexec/k3portal-lib.sh / k3portal-watch
-│   └── usr/bin/k3portal          # 诊断命令
+│   ├── usr/bin/k3portal          # 诊断命令
+│   └── usr/sbin/dropbear         # 打过 ident 补丁的 dropbear；不归属 base-files，
+│                                 # diy-part2.sh 改放到 lede/files/ 由 prepare_rootfs 覆盖
 ├── patches/                      # 已逐条验证过的补丁（diy-part2.sh 会拷进包里）
 │   ├── 000-infocenter-uaf.patch  # k3screenctrl 段错误修复
 │   ├── 020-port-sh-dsa.patch     # DSA 端口状态修复

@@ -185,6 +185,18 @@ fi
 PORTAL_SRC="$SCRIPT_DIR/files"
 if [ -d "$PORTAL_SRC" ]; then
   cp -a "$PORTAL_SRC/." "package/base-files/files/"
+  # The patched dropbear binary must NOT be owned by base-files: apk/opkg
+  # refuses to install the dropbear package when base-files already owns
+  # usr/sbin/dropbear ("trying to overwrite ... owned by base-files").
+  # Ship it as an image overlay file ($TOPDIR/files) instead; prepare_rootfs
+  # copies that onto the rootfs after the packages are installed.
+  if [ -f "$PORTAL_SRC/usr/sbin/dropbear" ]; then
+    rm -f package/base-files/files/usr/sbin/dropbear
+    rmdir package/base-files/files/usr/sbin 2>/dev/null || true
+    mkdir -p files/usr/sbin
+    install -m 0755 "$PORTAL_SRC/usr/sbin/dropbear" files/usr/sbin/dropbear
+    log "patched dropbear -> files/usr/sbin/dropbear (rootfs overlay, not base-files)"
+  fi
   for f in \
     package/base-files/files/etc/init.d/k3portalwatch \
     package/base-files/files/usr/libexec/k3portal-lib.sh \
@@ -260,5 +272,6 @@ echo "screen luci : $SC_LUCI_DIR"
 echo "patches     : $(ls -1 "$PDIR" 2>/dev/null | tr '\n' ' ')"
 echo "uart1 fix   : $UART1_FIX"
 echo "portal      : k3portal (files/ -> package/base-files/files)"
+echo "dropbear    : patched binary (files/usr/sbin/dropbear)"
 echo "========================================="
 log "done"
